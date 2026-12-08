@@ -48,8 +48,20 @@ export function autoDtr(items) {
   return { am_in: first(am), am_out: last(am), pm_in: first(pm), pm_out: last(pm) }
 }
 
-export const isSuspended = (c, date, suspensions) =>
-  suspensions.some(s => s.date === date && mins(s.start_time) <= mins(c.start_time) && mins(s.end_time) >= mins(c.end_time))
+// Does suspension s cancel class c? A whole-day suspension (7:00 AM - 7:00 PM) cancels every class that day;
+// otherwise the suspension must fully cover the class's time.
+export const suspCovers = (s, c) =>
+  (mins(s.start_time) <= 420 && mins(s.end_time) >= 1140) ||
+  (mins(s.start_time) <= mins(c.start_time) && mins(s.end_time) >= mins(c.end_time))
 
-export const suspLabel = s =>
-  mins(s.start_time) === 0 && mins(s.end_time) >= 1439 ? 'Whole day' : `${t12(mins(s.start_time))} – ${t12(mins(s.end_time))}`
+export const isSuspended = (c, date, suspensions) =>
+  suspensions.some(s => s.date === date && suspCovers(s, c))
+
+// "Whole day", "Morning", "Afternoon", or the exact times
+export const suspLabel = s => {
+  const a = mins(s.start_time), b = mins(s.end_time)
+  if (a <= 420 && b >= 1140) return 'Whole day'
+  if (a <= 420 && b === 720) return 'Morning'
+  if (a === 720 && b >= 1140) return 'Afternoon'
+  return `${t12(a)} – ${t12(b)}`
+}

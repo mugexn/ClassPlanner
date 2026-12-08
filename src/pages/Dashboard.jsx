@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { sb } from '../lib/supabase'
-import { findConflicts, isSuspended, mins, occursOn, t12, ymd } from '../lib/schedule'
+import { findConflicts, isSuspended, suspCovers, mins, occursOn, t12, ymd } from '../lib/schedule'
 import Header from '../components/Header'
 import CalendarGrid from '../components/CalendarGrid'
 import DayPanel from '../components/DayPanel'
@@ -67,9 +67,17 @@ export default function Dashboard({ session, notify, inbox }) {
     }
   }, [semesters, classes, semId])
 
+  // Each class follows its semester's dates, so editing a semester's range updates the Calendar, DTR and Schedule right away.
+  const allClasses = useMemo(() => classes.map(c => {
+    const sem = c.kind === 'regular' && c.semester_id
+      ? semesters.find(s => String(s.id) === String(c.semester_id))
+      : null
+    return sem ? { ...c, start_date: sem.start_date, end_date: sem.end_date } : c
+  }), [classes, semesters])
+
   const isAdmin = profile?.role === 'admin'
   // occAll = every class on a date (even suspended ones); occ = only classes that are still happening
-  const occAll = useCallback(date => classes.filter(c => occursOn(c, date)).sort((a, b) => mins(a.start_time) - mins(b.start_time)), [classes])
+  const occAll = useCallback(date => allClasses.filter(c => occursOn(c, date)).sort((a, b) => mins(a.start_time) - mins(b.start_time)), [allClasses])
   const occ = useCallback(date => occAll(date).filter(c => !isSuspended(c, date, suspensions)), [occAll, suspensions])
 
   const saveClass = async f => {
@@ -93,7 +101,7 @@ export default function Dashboard({ session, notify, inbox }) {
       date: f.kind === 'makeup' ? f.date : null,
       start_time: f.start_time, end_time: f.end_time,
     }
-    const clash = findConflicts(classes, { ...row, id: f.id })
+    const clash = findConflicts(allClasses, { ...row, id: f.id })
     const q = f.id ? sb.from('classes').update(row).eq('id', f.id) : sb.from('classes').insert(row)
     const { error } = await q
     if (error) return notify(error.message, 'error')
@@ -112,7 +120,7 @@ export default function Dashboard({ session, notify, inbox }) {
     const row = { user_id: viewId, date: f.date, start_time: f.start_time, end_time: f.end_time, reason: f.reason || null }
     const { error } = f.id ? await sb.from('suspensions').update(row).eq('id', f.id) : await sb.from('suspensions').insert(row)
     if (error) return notify(error.message, 'error')
-    const n = occAll(f.date).filter(c => mins(f.start_time) <= mins(c.start_time) && mins(f.end_time) >= mins(c.end_time)).length
+    const n = occAll(f.date).filter(c => suspCovers(f, c)).length
     notify(`Suspension ${f.id ? 'updated' : 'added'} for ${f.date} (${n} class${n === 1 ? '' : 'es'} cancelled).`, 'success')
     setModal(null); load()
   }
@@ -162,9 +170,18 @@ export default function Dashboard({ session, notify, inbox }) {
       : await sb.from('semesters').insert(row).select().single()
 
     if (result.error) return notify(result.error.message, 'error')
+
+    if (f.id) {
+      // keep the stored class dates in sync with the semester's new range
+      const { error: classError } = await sb.from('classes')
+        .update({ start_date: f.start_date, end_date: f.end_date })
+        .eq('user_id', viewId).eq('semester_id', f.id)
+      if (classError) return notify(classError.message, 'error')
+    }
+
     setSemId(String(result.data.id))
     setModal(null)
-    notify(`Semester ${f.id ? 'updated' : 'added'}.`, 'success')
+    notify(f.id ? 'Semester updated. Its classes now follow the new dates.' : 'Semester added.', 'success')
     load()
   }
 
@@ -205,7 +222,7 @@ export default function Dashboard({ session, notify, inbox }) {
         {tab === 'dtr' ? <Dtr month={month} setMonth={setMonth} userId={viewId} occ={occ} suspensions={suspensions} notify={notify} />
           : tab === 'users' && isAdmin ? <UsersPage people={people} meId={me.id} onAdd={() => setModal({ type: 'user' })} onEdit={p => setModal({ type: 'user', item: p })} onDelete={delUser} onView={id => { setViewId(id); setTab('calendar') }} />
           : tab === 'schedule' ? <SchedulePage
-              classes={classes}
+              classes={allClasses}
               semesters={semesters}
               semId={semId}
               setSemId={setSemId}
