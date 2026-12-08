@@ -7,7 +7,7 @@ export default function DayPanel({ sel, occ, occAll, suspensions, notes, setModa
   const dayItems = occ(sel)          // classes that are still happening
   const activeIds = new Set(dayItems.map(c => c.id))
   const daySusp = suspensions.filter(s => s.date === sel)
-  const vacant = vacantSlots(dayItems), hh = dayHours(dayItems)
+   const vacant = vacantSlots([...dayItems, ...daySusp]), hh = dayHours(dayItems)
   const dayNotes = notes.filter(n => n.date === sel)
   const clashIds = new Set(dayItems.filter(c => findConflicts(dayItems, c).length).map(c => c.id))
 

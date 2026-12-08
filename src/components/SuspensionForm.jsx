@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { mins, t12 } from '../lib/schedule'
+import { mins, t12, suspCovers } from '../lib/schedule'
 import Modal from './ui/Modal'
 import Field from './ui/Field'
 import Btn from './ui/Button'
@@ -7,10 +7,10 @@ import Btn from './ui/Button'
 export default function SuspensionForm({ item, date, occAll, onSave, onClose }) {
   const [f, setF] = useState(item
     ? { ...item, start_time: item.start_time.slice(0, 5), end_time: item.end_time.slice(0, 5), reason: item.reason || '' }
-    : { date, start_time: '00:00', end_time: '23:59', reason: '' })
+    : { date, start_time: '07:00', end_time: '19:00', reason: '' })
   const set = (k, v) => setF(p => ({ ...p, [k]: v }))
   const preset = (a, b) => setF(p => ({ ...p, start_time: a, end_time: b }))
-  const hit = f.date ? occAll(f.date).filter(c => mins(f.start_time) <= mins(c.start_time) && mins(f.end_time) >= mins(c.end_time)) : []
+  const hit = f.date ? occAll(f.date).filter(c => suspCovers(f, c)) : []
 
   return (
     <Modal title={item ? 'Edit suspension' : 'Add suspension'} onClose={onClose}>
@@ -19,9 +19,9 @@ export default function SuspensionForm({ item, date, occAll, onSave, onClose }) 
         <div>
           <p className="text-sm font-medium text-slate-700">Suspended time</p>
           <div className="mt-1 flex flex-wrap gap-1.5">
-            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('00:00', '23:59')}>Whole day</Btn>
-            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('00:00', '12:00')}>Morning</Btn>
-            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('12:00', '23:59')}>Afternoon</Btn>
+            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('07:00', '19:00')}>Whole day</Btn>
+            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('07:00', '12:00')}>Morning</Btn>
+            <Btn type="button" kind="ghost" className="!px-2.5 !py-1" onClick={() => preset('12:00', '19:00')}>Afternoon</Btn>
           </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
