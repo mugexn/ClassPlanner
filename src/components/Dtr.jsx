@@ -11,6 +11,7 @@ const BLANK = {
   am_out: "",
   pm_in: "",
   pm_out: "",
+  remarks: "",
 };
 
 export default function Dtr({
@@ -53,6 +54,8 @@ export default function Dtr({
             am_out: r.am_out?.slice(0, 5) || "",
             pm_in: r.pm_in?.slice(0, 5) || "",
             pm_out: r.pm_out?.slice(0, 5) || "",
+            // null = never typed, so the automatic remarks are shown
+            remarks: r.remarks ?? null,
           };
         });
 
@@ -66,21 +69,62 @@ export default function Dtr({
   --------------------------------------------- */
   const auto = (date) => autoDtr(occ(date));
 
+  /* ---------------------------------------------
+     AUTOMATIC REMARKS
+     - "Make-Up Class" on any day that has a make-up class
+     - suspensions: whole day shows the reason (e.g. Holiday),
+       morning / afternoon / custom hours show the time and reason
+  --------------------------------------------- */
+  const autoRemarks = (date) => {
+    const parts = [];
+
+    // One short label, no matter how many make-up classes there are that day
+    if (occ(date).some((c) => c.kind === "makeup")) {
+      parts.push("Make-Up Class");
+    }
+
+    suspensions
+      .filter((s) => s.date === date)
+      .forEach((s) => {
+        const label = suspLabel(s);
+        if (label === "Whole day") {
+          parts.push(s.reason || "Suspended");
+        } else {
+          parts.push(`${label} suspended${s.reason ? ": " + s.reason : ""}`);
+        }
+      });
+
+    return parts.join("; ");
+  };
+
+  // Times: saved row, or from the schedule. Remarks: what you typed, else saved, else automatic.
   const rowFor = (date) => {
     if (!loaded) return BLANK;
 
+    const base = saved[date] || auto(date);
+    const e = edits[date] || {};
+    const merged = { ...base, ...e };
+
+    const remarks =
+      e.remarks !== undefined
+        ? e.remarks
+        : (saved[date]?.remarks ?? autoRemarks(date));
+
     return {
-      ...(saved[date] || auto(date)),
-      ...(edits[date] || {}),
+      am_in: merged.am_in || "",
+      am_out: merged.am_out || "",
+      pm_in: merged.pm_in || "",
+      pm_out: merged.pm_out || "",
+      remarks,
     };
   };
 
   /* ---------------------------------------------
      ACTUAL CLASS HOURS
-     
+
      Only actual scheduled classes are counted.
      Vacant periods are completely ignored.
-     
+
      Rendered = Lab + Lecture
   --------------------------------------------- */
   const classHours = (classes) => {
@@ -125,13 +169,13 @@ export default function Dtr({
   };
 
   /* ---------------------------------------------
-     AUTO-FILL
+     AUTO-FILL (times and remarks)
   --------------------------------------------- */
   const autoFill = async () => {
     const ok = await confirm({
       title: "Auto-fill DTR",
       message:
-        "Replace this month's times with the ones from your class schedule? Unsaved changes will be lost.",
+        "Replace this month's times and remarks with the ones from your class schedule? Unsaved changes will be lost.",
       confirmText: "Auto-fill",
     });
 
@@ -140,7 +184,7 @@ export default function Dtr({
     const e = {};
 
     dates.forEach((date) => {
-      e[date] = auto(date);
+      e[date] = { ...auto(date), remarks: autoRemarks(date) };
     });
 
     setEdits(e);
@@ -181,6 +225,8 @@ export default function Dtr({
       am_out: row.am_out || null,
       pm_in: row.pm_in || null,
       pm_out: row.pm_out || null,
+      // Only your own text is stored. Automatic remarks are stored as null so they keep following the schedule.
+      remarks: row.remarks === autoRemarks(date) ? null : row.remarks,
     }));
 
     const { error } = await sb.from("dtr").upsert(payload);
@@ -192,8 +238,14 @@ export default function Dtr({
     setSaved((prev) => {
       const next = { ...prev };
 
-      rows.forEach(({ date, row }) => {
-        next[date] = row;
+      payload.forEach((p) => {
+        next[p.date] = {
+          am_in: p.am_in || "",
+          am_out: p.am_out || "",
+          pm_in: p.pm_in || "",
+          pm_out: p.pm_out || "",
+          remarks: p.remarks,
+        };
       });
 
       return next;
@@ -203,16 +255,16 @@ export default function Dtr({
 
     notify(
       "DTR saved for " +
-      month.toLocaleString("en", {
-        month: "long",
-        year: "numeric",
-      }),
+        month.toLocaleString("en", {
+          month: "long",
+          year: "numeric",
+        }),
       "success",
     );
   };
 
   /* ---------------------------------------------
-     MONTHLY x DATA
+     MONTHLY DATA
   --------------------------------------------- */
   let totalRendered = 0;
   let totalLab = 0;
@@ -243,7 +295,7 @@ export default function Dtr({
   });
 
   /* ---------------------------------------------
-     RENDERxxx
+     RENDER
   --------------------------------------------- */
   return (
     <div className="space-y-4">
@@ -263,20 +315,20 @@ export default function Dtr({
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 print:hidden">
           <MonthNav month={month} setMonth={setMonth} />
 
-          <Btn onClick={autoFill} variant="secondary">
+          <Btn onClick={autoFill} kind="warning">
             <RefreshCw size={16} />
             Auto-fill
           </Btn>
 
-          <Btn onClick={save} variant="primary">
+          <Btn onClick={save} kind="success">
             <Save size={16} />
             Save DTR
           </Btn>
 
-          <Btn onClick={() => window.print()} variant="secondary">
+          <Btn onClick={() => window.print()} kind="info">
             <Printer size={16} />
             Print
           </Btn>
@@ -284,23 +336,21 @@ export default function Dtr({
       </div>
 
       {/* EXPLANATION */}
-      <div className="rounded-lg border bg-slate-50 p-3 text-sm">
+      <div className="rounded-lg border bg-slate-50 p-3 text-sm print:hidden">
         <div className="font-medium text-slate-700 mb-1">
-          How the hours are calculated
+          How the hours and remarks work
         </div>
 
         <div className="text-slate-600 space-y-1">
           <div>
-            <strong>Rendered</strong> = actual teaching hours only.
+            <strong>Rendered = Lab + Lecture</strong> (actual teaching hours
+            only). Vacant periods between classes are excluded.
           </div>
 
           <div>
-            <strong>Rendered = Lab + Lecture</strong>
-          </div>
-
-          <div>
-            Vacant periods between classes are excluded from Rendered, Lab, and
-            Lecture.
+            <strong>Remarks</strong> fill in automatically: a day with
+            make-up class(es) is marked Make-Up Class, and a suspension shows its reason (for example
+            Holiday). You can type your own remarks in any row.
           </div>
         </div>
       </div>
@@ -319,6 +369,8 @@ export default function Dtr({
               <th className="px-3 py-2 text-center">PM Arrival</th>
 
               <th className="px-3 py-2 text-center">PM Departure</th>
+
+              <th className="px-3 py-2 text-left">Remarks</th>
 
               <th className="px-3 py-2 text-center bg-slate-700 text-white">
                 Rendered
@@ -392,6 +444,17 @@ export default function Dtr({
                     />
                   </td>
 
+                  {/* REMARKS */}
+                  <td className="px-2 py-2">
+                    <input
+                      type="text"
+                      value={row.remarks || ""}
+                      placeholder="Add remarks…"
+                      onChange={(e) => edit(date, "remarks", e.target.value)}
+                      className="input-field !w-full min-w-[220px] !px-2 !py-1"
+                    />
+                  </td>
+
                   {/* RENDERED */}
                   <td className="px-3 py-2 text-center font-bold bg-slate-700 text-white">
                     {rendered > 0 ? hrs(rendered) : "—"}
@@ -414,7 +477,7 @@ export default function Dtr({
           {/* TOTAL */}
           <tfoot>
             <tr className="bg-slate-100 font-semibold border-t-2">
-              <td colSpan={5} className="px-3 py-3 text-right">
+              <td colSpan={6} className="px-3 py-3 text-right">
                 Monthly Total
               </td>
 
